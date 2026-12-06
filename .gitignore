@@ -1,0 +1,38 @@
+# ---- Secrets: never commit ----
+.env
+.env.*
+!.env.example
+*.env
+!*.env.example
+token.json
+credentials.json
+client_secret*.json
+*.ovpn
+*.key
+*.pem
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+secrets/
+
+# ---- Data / bulky ----
+*.db
+*.sqlite
+*.sqlite3
+*.log
+*.bak
+*.tar
+*.tar.gz
+*.zip
+
+# ---- Office temp files ----
+~$*
+
+# ---- OS / editor ----
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+__pycache__/
+*.pyc
