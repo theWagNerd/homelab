@@ -1,0 +1,103 @@
+# automation.heating_zigbee_command_path_canary
+# Exported from Home Assistant on 12 Dec 2026. Home Assistant holds the live copy;
+# this file is a record. Paste into the automation/script editor's YAML mode to restore.
+id: '1797085911404'
+alias: Heating — Zigbee command-path canary
+description: 'Proves HA -> Zigbee2MQTT -> TRV commands are getting through, without affecting heating. Writes the Bedroom Main TRV''s max heat setpoint limit 0.5 C down (32 -> 31.5), checks the TRV reports it, then puts it back and checks again. No valve movement; nothing else writes this value; harmless if left at the test value (schedules never exceed 20.5). Sent by MQTT so the command-delivery watchdog ignores it. Runs 5 min after every HA start (covers Core updates), 2 min after the Z2M bridge reconnects (covers Z2M restarts/updates), and every 3 h at :17. Notify only: never restarts anything. Created 12 Dec 2026; moved to Bedroom Main max heat setpoint limit 12 Dec (Paul).'
+triggers:
+- event: start
+  id: ha_start
+  trigger: homeassistant
+- entity_id: binary_sensor.zigbee2mqtt_bridge_connection_state
+  for:
+    minutes: 2
+  id: z2m_back
+  to: 'on'
+  trigger: state
+- hours: /3
+  id: periodic
+  minutes: 17
+  trigger: time_pattern
+conditions: []
+actions:
+- if:
+  - condition: trigger
+    id: ha_start
+  then:
+  - delay:
+      minutes: 5
+- variables:
+    num: number.trv_bedroom_main_max_heat_setpoint_limit
+    topic: zigbee2mqtt/TRV_Bedroom_Main/set
+- variables:
+    before: '{{ states(num) | float(none) }}'
+- alias: TRV value readable
+  condition: template
+  value_template: '{{ before is number }}'
+- variables:
+    test: '{{ before - 0.5 }}'
+- action: mqtt.publish
+  data:
+    payload: '{{ {''max_heat_setpoint_limit'': test} | to_json }}'
+    topic: '{{ topic }}'
+- continue_on_timeout: true
+  timeout:
+    minutes: 5
+  wait_template: '{{ states(num) | float(0) == test }}'
+- variables:
+    step1_ok: '{{ wait.completed }}'
+- action: mqtt.publish
+  alias: Always put it back, even if step 1 failed (a late delivery is then followed by the restore)
+  data:
+    payload: '{{ {''max_heat_setpoint_limit'': before} | to_json }}'
+    topic: '{{ topic }}'
+- continue_on_timeout: true
+  timeout:
+    minutes: 5
+  wait_template: '{{ states(num) | float(0) == before }}'
+- variables:
+    step2_ok: '{{ wait.completed }}'
+- if:
+  - condition: template
+    value_template: '{{ step1_ok and step2_ok }}'
+  then:
+  - action: logbook.log
+    data:
+      entity_id: automation.heating_zigbee_command_path_canary
+      message: 'PASS ({{ trigger.id | default(''manual'') }}): Bedroom Main max limit {{ before }} -> {{ test }} -> {{ before }}'
+      name: Zigbee canary
+  - if:
+    - condition: trigger
+      id: z2m_back
+    then:
+    - action: notify.mobile_app_pixel_7_pro
+      data:
+        title: Zigbee2MQTT back online
+        message: 'Restart check passed: commands are reaching the TRVs again (Bedroom Main test value written and restored). Note: Thermostat Pro Timeline has re-applied the current block.'
+        data:
+          tag: zigbee_canary
+  else:
+  - action: logbook.log
+    data:
+      entity_id: automation.heating_zigbee_command_path_canary
+      message: 'FAIL ({{ trigger.id | default(''manual'') }}): wrote {{ test }} then {{ before }}; TRV reports {{ states(num) }} (step 1 {{ ''ok'' if step1_ok else ''no response'' }}, step 2 {{ ''ok'' if step2_ok else ''no response'' }})'
+      name: Zigbee canary
+  - action: notify.mobile_app_pixel_7_pro
+    data:
+      data:
+        tag: zigbee_canary
+        actions:
+        - action: RESTART_Z2M
+          title: Restart Zigbee2MQTT
+        sticky: 'true'
+      message: 'Canary test failed ({{ trigger.id | default(''manual'') }}): the Bedroom Main TRV did not take a test value (max heat setpoint limit) within 5 min. HA commands to the heating may not be reaching devices. {{ ''Zigbee2MQTT has just restarted, so a restart has not fixed it: next step is Reboot system (Settings > System > Restart).'' if trigger.id | default(''manual'') == ''z2m_back'' else ''Tap Restart Zigbee2MQTT below.'' }} The SLT3 still works locally.'
+      title: Zigbee commands not getting through
+  - action: persistent_notification.create
+    data:
+      message: Canary failed {{ now().strftime('%a %d %b %H:%M') }} ({{ trigger.id | default('manual') }}). Bedroom Main TRV reports {{ states(num) }}, expected {{ test }} then {{ before }}.
+      notification_id: zigbee_canary
+      title: Zigbee commands not getting through
+max_exceeded: silent
+mode: single
+trace:
+  stored_traces: 20

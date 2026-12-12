@@ -1,0 +1,42 @@
+# script.restart_zigbee2mqtt
+# Exported from Home Assistant on 12 Dec 2026. Home Assistant holds the live copy;
+# this file is a record. Paste into the automation/script editor's YAML mode to restore.
+alias: Restart Zigbee2MQTT
+description: 'Restarts the Zigbee2MQTT app through the Supervisor (does not depend on MQTT, unlike Z2M''s own restart button). Waits for the bridge to come back; if it does not within 5 min, sends a push with the next step. When it does come back, the command-path canary runs 2 min later and pushes the result. Note: after any Z2M restart Thermostat Pro Timeline re-applies the current block, overwriting a manual SLT3 change. Created 12 Dec 2026.'
+icon: mdi:zigbee
+max_exceeded: silent
+mode: single
+sequence:
+- action: logbook.log
+  data:
+    entity_id: binary_sensor.zigbee2mqtt_bridge_connection_state
+    message: Restart requested (script.restart_zigbee2mqtt)
+    name: Zigbee2MQTT
+- action: hassio.app_restart
+  continue_on_error: true
+  data:
+    app: 45df7312_zigbee2mqtt
+- delay:
+    seconds: 15
+- continue_on_timeout: true
+  timeout:
+    minutes: 5
+  wait_template: '{{ is_state(''binary_sensor.zigbee2mqtt_bridge_connection_state'', ''on'') }}'
+- if:
+  - condition: state
+    entity_id: binary_sensor.zigbee2mqtt_bridge_connection_state
+    state: 'on'
+  then:
+  - action: logbook.log
+    data:
+      entity_id: binary_sensor.zigbee2mqtt_bridge_connection_state
+      message: Back online after restart; canary will test the command path in 2 min
+      name: Zigbee2MQTT
+  else:
+  - action: notify.mobile_app_pixel_7_pro
+    data:
+      data:
+        tag: zigbee_canary
+        sticky: 'true'
+      message: 'Zigbee2MQTT was restarted but is not back online after 5 min. Next step: reboot the HA system (Settings > System > Restart > Reboot system). The SLT3 still works locally.'
+      title: Zigbee2MQTT did not come back
