@@ -1,0 +1,18 @@
+# automation.heating_restart_zigbee2mqtt_from_notification
+# Exported from Home Assistant on 12 Dec 2026. Home Assistant holds the live copy;
+# this file is a record. Paste into the automation/script editor's YAML mode to restore.
+id: '1797088078991'
+alias: Heating — Restart Zigbee2MQTT from notification
+description: Runs script.restart_zigbee2mqtt when the 'Restart Zigbee2MQTT' button is tapped on a watchdog or canary phone notification. Created 12 Dec 2026.
+triggers:
+- event_data:
+    action: RESTART_Z2M
+  event_type: mobile_app_notification_action
+  trigger: event
+conditions: []
+actions:
+- action: script.turn_on
+  target:
+    entity_id: script.restart_zigbee2mqtt
+max_exceeded: silent
+mode: single

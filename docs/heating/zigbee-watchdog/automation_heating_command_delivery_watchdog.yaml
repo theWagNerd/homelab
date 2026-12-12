@@ -1,0 +1,66 @@
+# automation.heating_command_delivery_watchdog
+# Exported from Home Assistant on 12 Dec 2026. Home Assistant holds the live copy;
+# this file is a record. Paste into the automation/script editor's YAML mode to restore.
+id: '1797085885562'
+alias: Heating — command delivery watchdog
+description: 'Checks that each heating / hot-water command sent from HA lands on the device. 10 min after a command it compares what the device reports with what was sent, and alerts only if the device still shows its value from BEFORE the command (nothing happened). A different value means someone changed it locally (SLT3 / TRV head) and is ignored. Covers: climate.set_temperature to Z2M climate entities (Thermostat Pro Timeline, frost boost), number.set_value to TRV setpoint numbers (lounge gentle path), and MQTT to SLR2_Boiler heat setpoint (frost boost) and water mode (hot water schedule). Notify only: never re-sends or restarts anything. Created 12 Dec 2026 after the 9-11 Dec Zigbee command outage.'
+triggers:
+- event_data:
+    domain: climate
+    service: set_temperature
+  event_type: call_service
+  trigger: event
+- event_data:
+    domain: number
+    service: set_value
+  event_type: call_service
+  trigger: event
+- event_data:
+    domain: mqtt
+    service: publish
+  event_type: call_service
+  trigger: event
+conditions: []
+actions:
+- variables:
+    sd: '{{ trigger.event.data.service_data }}'
+    dom: '{{ trigger.event.data.domain }}'
+- variables:
+    payload: '{% set p = sd.payload | default(''{}'') %}{{ (p if p is mapping else (p | from_json(default={}))) if dom == ''mqtt'' else {} }}'
+- variables:
+    kind: '{% if dom == ''mqtt'' and sd.topic == ''zigbee2mqtt/SLR2_Boiler/water/set'' and payload.system_mode_water is defined %}water{% elif dom == ''mqtt'' and sd.topic == ''zigbee2mqtt/SLR2_Boiler/set'' and payload.occupied_heating_setpoint_heat is defined %}climate{% elif dom == ''mqtt'' %}none{% else %}{{ dom }}{% endif %}'
+- variables:
+    targets: '{% if kind == ''water'' %}{{ [''climate.0x001e5e0902486a8d_water''] }}{% elif dom == ''mqtt'' and kind == ''climate'' %}{{ [''climate.0x001e5e0902486a8d_heat''] }}{% elif kind == ''none'' %}{{ [] }}{% else %}{% set e = sd.entity_id | default([]) %}{% set l = [e] if e is string else e | list %}{% if kind == ''number'' %}{{ l | select(''search'', ''occupied_heating_setpoint'') | list }}{% else %}{{ l | select(''search'', ''^climate\.(0x|trv_)'') | list }}{% endif %}{% endif %}'
+    expected: '{% if kind == ''water'' %}{{ payload.system_mode_water }}{% elif dom == ''mqtt'' and kind == ''climate'' %}{{ payload.occupied_heating_setpoint_heat }}{% elif kind == ''number'' %}{{ sd.value | default('''') }}{% elif kind == ''climate'' %}{{ sd.temperature | default('''') }}{% else %}{% endif %}'
+- variables:
+    before: '{% set ns = namespace(d={}) %}{% for e in targets %}{% set v = state_attr(e, ''temperature'') if kind == ''climate'' else states(e) %}{% set ns.d = dict(ns.d, **{e: v | string}) %}{% endfor %}{{ ns.d }}'
+- alias: Only commands to heating devices with a value to check
+  condition: template
+  value_template: '{{ targets | count > 0 and expected | string | length > 0 }}'
+- delay: 00:10:00
+- variables:
+    failed: '{% set ns = namespace(f=[]) %}{% for e in targets %}{% set now_v = state_attr(e, ''temperature'') if kind == ''climate'' else states(e) %}{% set name = state_attr(e, ''friendly_name'') or e %}{% if now_v in [none, ''unavailable'', ''unknown''] %}{% set ns.f = ns.f + [name ~ '': unavailable''] %}{% elif kind == ''water'' %}{% if now_v != expected and now_v == before[e] %}{% set ns.f = ns.f + [name ~ '': sent '' ~ expected ~ '', still '' ~ now_v] %}{% endif %}{% elif (now_v | float(0) - expected | float(0)) | abs >= 0.3 and (now_v | string) == before[e] %}{% set ns.f = ns.f + [name ~ '': sent '' ~ expected ~ '', still '' ~ now_v] %}{% endif %}{% endfor %}{{ ns.f }}'
+- alias: Stop if every device took its command
+  condition: template
+  value_template: '{{ failed | count > 0 }}'
+- action: notify.mobile_app_pixel_7_pro
+  data:
+    data:
+      tag: heating_watchdog
+      actions:
+      - action: RESTART_Z2M
+        title: Restart Zigbee2MQTT
+      sticky: 'true'
+    message: '{{ failed | join(''; '') }}. Sent {{ as_timestamp(trigger.event.time_fired) | timestamp_custom(''%H:%M'') }}. Check Zigbee2MQTT; the SLT3 still works locally.'
+    title: Heating command not delivered
+- action: persistent_notification.create
+  data:
+    message: |-
+      {{ failed | join('\n') }}
+      (sent {{ as_timestamp(trigger.event.time_fired) | timestamp_custom('%a %d %b %H:%M') }})
+    notification_id: heating_watchdog
+    title: Heating command not delivered
+max: 50
+mode: parallel
+trace:
+  stored_traces: 30
