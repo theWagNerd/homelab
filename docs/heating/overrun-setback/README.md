@@ -183,31 +183,89 @@ All read-only with respect to the TRVs. HA backup `e8a63d9d` taken before buildi
 The existing `sensor.trv_*_overshoot` sensors (reading − TRV setpoint) are unchanged; the
 Room-graphs charts and daily statistics use them.
 
+Added 14 Dec (also read-only):
+
+- **Lounge TRV vs room comparison** (Room graphs tab): `sensor.lounge_trv_average` (plain
+  mean of the two TRV readings), `sensor.lounge_trv_weighted_average`
+  (w × window + (1 − w) × wall, with w = `input_number.lounge_window_trv_weight`, 0.5 to
+  start) and `sensor.lounge_room_minus_trv_weighted_average`, with a 48 h chart. Purpose:
+  find out whether a (weighted) TRV average can stand in for the room sensor.
+
+## 7a. Lounge, 14 Dec evening (no intervention)
+
+Setpoint 19.0 from 16:30 (window TRV offset −2.0 → effective 17.0; wall −1.0 → 18.0); hall
+calling throughout; hot water from 17:30.
+
+| | Window TRV | Wall TRV | Room sensor |
+|---|---|---|---|
+| Satisfied | 17:06 at 17.1 | 17:14 at 17.9 | 18.9 / 19.3 at those times |
+| Valve wind-down | 60% → 15% (17:00–17:22) | 71% → 20% (17:12–17:42) | |
+| Valve 1% | 17:23 | 17:43 | 19.8 / 20.6 at those times |
+| Peak | 20.1 (17:56, still rising) | 19.6 | 20.7 (17:48–17:53) |
+
+- The offsets put "satisfied" close to the room reaching 19.0, so the lounge overrun
+  (+1.7 on the room sensor) is wind-down, not reading error.
+- The room rose ~0.1 after the last valve closed, so the lounge residual may be small;
+  not a clean measurement (the window TRV's figure includes heat from the wall radiator).
+- Inference: forcing closure ~2 min after each "satisfied" would have stopped flow by
+  ~17:16 with the room at ~19.4, so a peak of roughly 19.5–19.7 instead of 20.7.
+- The TRV-to-room gap varies with heating state: ~1.4–1.6 °C during heat-up (17:09),
+  ~0.3 °C once settled (18:12).
+- Unexplained: both TRV readings fell ~0.8 °C between 16:42 and 16:50 while the room sensor
+  kept rising; both valves briefly backed off.
+
+## 7b. TRV settings checked 14 Dec
+
+- **Orientation** (`thermostat_orientation`, read back from each TRV): eight were already
+  `vertical`; Bedroom A was `horizontal` and was set to `vertical` (confirmed 18:19). All
+  tests and data in this note were taken with vertical TRVs (Bedroom A excepted before
+  14 Dec 18:19). No orientation test planned for now.
+- **Algorithm scale factor:** 1 on all nine, which Z2M and Danfoss describe as the quickest
+  (≈5 min setpoint filter time constant). It cannot be used to speed up the wind-down.
+- **Load balancing** (`load_balancing_enable`): off on all. Stale `load_room_mean` values
+  are present on the lounge wall TRV (315) and conservatory door TRV (3600).
+- **Window-open feature:** off on both lounge TRVs, on elsewhere.
+
 ## 8. Plan
 
 1. **Collect monitoring data** for several days, weekday and weekend, with and without
    hot-water overlap.
 2. **Narrow the Study margin** with a test at about +1.25 to +1.5.
 3. **Measure margin and R for every room**, by the same forced-closure test. Lounge
-   first: two radiators and the largest past overrun. Decide whether the lounge uses one R
-   for the room (room sensor) or one per TRV.
+   first: two radiators and the largest past overrun. Decide whether the lounge triggers on
+   each TRV, on a (weighted) TRV average, or on the room sensor (see §9).
 4. **Add residual logging to the monitoring** (reading at 1%, peak after, R, outside and
-   flow temperature, valve % at closure) and an "R (last)" column on the card.
+   flow temperature, valve % at closure, and whether the hall and the hot water were
+   calling at closure, since a boiler stop at the same time would understate R) and an
+   "R (last)" column on the card.
 5. **Build the setback automation** with the per-room parameters, master switch and
    gentle-path integration above; start with the Study only.
 6. **Extend room by room**, then review R against outside temperature after a couple of
    weeks of varied weather.
 7. Later: consider a forecast-based trigger (rate of rise, flow and outside temperature
-   heat balance per room) for rooms with large R.
+   heat balance per room) for rooms with large R. If the trigger is forecast-based, a hall
+   that cycles near its setpoint will make a 20-min rate read low (late rather than early
+   trigger); shorten the window or treat the forecast as invalid while the hall is idle, if
+   the data shows it matters. A hall reaching temperature before or just after the trigger
+   does no harm.
+8. **Later stage: Danfoss load balancing** for rooms with two TRVs (lounge, then
+   conservatory). Independent of the setback (works inside the TRVs; HA writes the mean
+   `load_estimate` to both every ~15 min). Points to handle: the setback must close both
+   lounge TRVs together; check conservatory frost protection (boost until either TRV
+   ≥ 7.0) against balancing; clear the stale `load_room_mean` values first; confirm the
+   Hive firmware acts on it. Measure the lounge without balancing first.
 
 ## 9. Open questions
 
-- **Room sensor in the TRV.** The SONOFF room sensors were tried on the lounge via Better
-  Thermostat in early December and dropped as a failure. Not recorded: whether that trial
-  used the TRV's own external sensor mode (`external_measured_room_sensor`) or Better
-  Thermostat adjusting setpoint/calibration itself. All TRVs currently show −8000 (unused).
-  This affects whether the native mode is worth a separate trial.
+- **Lounge trigger source:** each TRV, a plain or weighted TRV average, or the room sensor.
+  Not decided; the comparison in §7 is collecting data, after which the weighting can be
+  fitted (separately for heat-up and steady periods).
 - **Lounge:** per-TRV or per-room parameters.
+- **The 16:42–16:50 dip on 14 Dec** in both lounge TRV readings (cause unknown).
+
+Not pursued: **Better Thermostat** (tried on the lounge in early December and dropped; it
+would sit between the schedule and the TRVs, taking over the setpoint writes and the gentle
+path, and it addresses the reading gap rather than the wind-down).
 - **Whether the margin is common to all TRVs** (same model and firmware) or room-specific.
 
 ## 10. Rollback for what exists today
@@ -216,5 +274,7 @@ Room-graphs charts and daily statistics use them.
 - Delete the Overrun tab on the heating dashboard.
 - Delete the rate, minutes-to-target, peak-overrun and block-HW-minutes helpers, and
   `binary_sensor.hot_water_calling`.
+- Delete the lounge comparison sensors, `input_number.lounge_window_trv_weight` and the
+  lounge comparison chart on Room graphs.
 - The temporary test automation *TEMP Study −1 C closure test (one-shot, 13 Dec)* turned
   itself off after firing; it can be deleted.
